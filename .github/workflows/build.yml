@@ -1,0 +1,50 @@
+name: Build Voice to MIDI (Audio Unit)
+
+on:
+  push:
+    paths: ['engine/**', 'plugin/**', 'tests/**', 'CMakeLists.txt', '.github/workflows/build.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Engine self-check
+        run: |
+          clang++ -std=c++17 -O2 -Iengine tests/engine_test.cpp -o engine_test
+          ./engine_test
+
+      - name: Build universal Audio Unit (Intel + Apple Silicon)
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          lipo -archs "build/VoiceToMidi_artefacts/Release/AU/Voice to MIDI.component/Contents/MacOS/Voice to MIDI"
+
+      - name: Sign (ad hoc)
+        run: codesign --force --deep -s - "build/VoiceToMidi_artefacts/Release/AU/Voice to MIDI.component"
+
+      - name: Validate with Apple's auval
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/VoiceToMidi_artefacts/Release/AU/Voice to MIDI.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aufx V2mi Hcau 2>&1 | tee auval.txt | tail -40
+
+      - name: Package
+        run: |
+          mkdir -p "dist/Voice to MIDI"
+          cp -R "build/VoiceToMidi_artefacts/Release/AU/Voice to MIDI.component" "dist/Voice to MIDI/"
+          cp installer/Install.command "dist/Voice to MIDI/"
+          chmod +x "dist/Voice to MIDI/Install.command"
+          cp auval.txt "dist/Voice to MIDI/auval-report.txt" 2>/dev/null || true
+          cd dist && ditto -c -k --keepParent "Voice to MIDI" "Voice-to-MIDI-AU.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Voice-to-MIDI-AU
+          path: dist/Voice-to-MIDI-AU.zip
